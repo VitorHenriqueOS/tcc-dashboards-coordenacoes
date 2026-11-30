@@ -208,7 +208,7 @@ function iniciarBuscaCurso(cursos) {
 
 function desenhar(idDiv, fig) {
     if (!fig) return;
-    Plotly.react(idDiv, fig.data || [], fig.layout || {}, {responsive: true});
+    Plotly.react(idDiv, fig.data || [], fig.layout || {}, CONFIG_PLOTLY);
     const div = document.getElementById(idDiv);
     if (!div.dataset.clique) {
         div.dataset.clique = '1';

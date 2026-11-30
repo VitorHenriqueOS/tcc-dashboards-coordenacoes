@@ -1,8 +1,12 @@
 import atexit
+import base64
+import binascii
 import itertools
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -14,6 +18,39 @@ from core.file_selector import FileService
 from dashboards import oferta_logic, enade_logic, evadidos_logic
 from dashboards.alunos_logic import salvar_csv
 from ui.templates import get_menu_template
+
+def _pasta_downloads():
+    """Pasta Downloads do usuário, mesmo que ele a tenha mudado de lugar."""
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import uuid
+
+            # FOLDERID_Downloads
+            guid = uuid.UUID('{374DE290-123F-4565-9164-39C4925E467B}')
+            caminho = ctypes.c_wchar_p()
+            shell32 = ctypes.windll.shell32
+            shell32.SHGetKnownFolderPath.argtypes = [
+                ctypes.c_char_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+            if shell32.SHGetKnownFolderPath(guid.bytes_le, 0, None, ctypes.byref(caminho)) == 0:
+                try:
+                    return Path(caminho.value)
+                finally:
+                    ctypes.windll.ole32.CoTaskMemFree(caminho)
+        except Exception:
+            pass
+    else:
+        try:
+            saida = subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True,
+                                   text=True, timeout=2).stdout.strip()
+            # Sem a pasta configurada, o xdg-user-dir devolve a própria home
+            if saida and Path(saida) != Path.home():
+                return Path(saida)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return Path.home() / 'Downloads'
+
 
 class AppRouter:
     """
@@ -75,6 +112,34 @@ class AppRouter:
         except Exception as e:
             return {"sucesso": False, "mensagem": f"Erro ao salvar o arquivo: {e}"}
         return {"sucesso": True, "mensagem": f"{len(df)} aluno(s) exportado(s) para {os.path.basename(caminho)}."}
+
+    def salvar_grafico_png(self, titulo, data_url):
+        """
+        Grava na pasta Downloads o PNG gerado pelo botão de câmera dos gráficos
+        (ver web/comum/graficos.js). O download padrão do Plotly não funciona
+        dentro da janela do pywebview. Retorna o status para o JavaScript.
+        """
+        prefixo = 'data:image/png;base64,'
+        if not isinstance(data_url, str) or not data_url.startswith(prefixo):
+            return {"sucesso": False, "mensagem": "Imagem inválida."}
+        try:
+            conteudo = base64.b64decode(data_url[len(prefixo):], validate=True)
+        except (binascii.Error, ValueError):
+            return {"sucesso": False, "mensagem": "Imagem inválida."}
+
+        nome = re.sub(r'[^\w\-]+', '_', str(titulo or '')).strip('_')[:80] or 'grafico'
+        try:
+            pasta = _pasta_downloads()
+            pasta.mkdir(parents=True, exist_ok=True)
+            caminho = pasta / f"{nome}.png"
+            n = 1
+            while caminho.exists():
+                caminho = pasta / f"{nome} ({n}).png"
+                n += 1
+            caminho.write_bytes(conteudo)
+        except OSError as e:
+            return {"sucesso": False, "mensagem": f"Erro ao salvar a imagem: {e}"}
+        return {"sucesso": True, "mensagem": f"Imagem salva em {caminho}"}
 
     def get_status_arquivos(self):
         return self.data_manager.obter_status_arquivos()

@@ -227,7 +227,7 @@ async function carregarPainel() {
 
         // Renderiza Heatmap com Event Listener aprimorado (Filtro e Toggle)
         if (dados.grafico3_data && dados.grafico3_data.length > 0) {
-            Plotly.react('grafico-heatmap', dados.grafico3_data, dados.grafico3_layout, {responsive: true});
+            Plotly.react('grafico-heatmap', dados.grafico3_data, dados.grafico3_layout, CONFIG_PLOTLY);
             const divHeat = document.getElementById('grafico-heatmap');
             if (divHeat.removeAllListeners) divHeat.removeAllListeners('plotly_click');
             divHeat.on('plotly_click', function(data) {
@@ -295,7 +295,7 @@ function filtrarDocente() {
         y: items.map(i => i.y),
         customdata: items.map(i => i.customdata)
     };
-    Plotly.react('grafico-trabalho', [trace], layout, {responsive: true});
+    Plotly.react('grafico-trabalho', [trace], layout, CONFIG_PLOTLY);
 
     const divDocente = document.getElementById('grafico-trabalho');
     if (divDocente.removeAllListeners) divDocente.removeAllListeners('plotly_click');
@@ -345,7 +345,7 @@ function filtrarTaxa() {
         text: items.map(i => i.text),
         hovertext: items.map(i => i.hovertext)
     };
-    Plotly.react('grafico-taxa', [trace], layout, {responsive: true});
+    Plotly.react('grafico-taxa', [trace], layout, CONFIG_PLOTLY);
 
     const divTaxa = document.getElementById('grafico-taxa');
     if (divTaxa.removeAllListeners) divTaxa.removeAllListeners('plotly_click');
