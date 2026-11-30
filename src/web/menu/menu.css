@@ -46,6 +46,15 @@ h1 { color: #2c3e50; margin-bottom: 20px; font-size: 32px; }
 .btn-upload { background-color: #34495e; color: white; max-width: 300px; }
 .btn-upload:hover { background-color: #2c3e50; transform: translateY(-2px); }
 
+/* Ação secundária e destrutiva: discreta e afastada do botão de envio */
+.btn-limpar {
+    display: block; margin: 18px auto 0; padding: 4px 8px;
+    background: none; border: none; border-radius: 4px; cursor: pointer;
+    font-size: 12px; color: #7f8c8d; text-decoration: underline;
+}
+.btn-limpar:hover:not(:disabled) { color: #c0392b; background-color: #fdecea; }
+.btn-limpar:disabled { display: none; }
+
 .btn-open { background-color: #3498db; color: white; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-top: 10px; }
 .btn-open:hover:not(:disabled) { background-color: #2980b9; transform: translateY(-2px); }
 .btn-open:disabled { background-color: #bdc3c7; cursor: not-allowed; box-shadow: none; opacity: 0.8; }

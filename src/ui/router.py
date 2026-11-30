@@ -141,6 +141,19 @@ class AppRouter:
             return {"sucesso": False, "mensagem": f"Erro ao salvar a imagem: {e}"}
         return {"sucesso": True, "mensagem": f"Imagem salva em {caminho}"}
 
+    def limpar_dados(self):
+        """Pede confirmação e descarta todas as planilhas carregadas (memória e disco)."""
+        confirmado = self._window.create_confirmation_dialog(
+            'Limpar dados',
+            'Descartar todas as planilhas carregadas?\n\n'
+            'Os dashboards ficarão indisponíveis até que os relatórios sejam enviados novamente.'
+        )
+        if not confirmado:
+            return {"sucesso": False, "mensagem": "Limpeza cancelada"}
+        self._api_oferta = self._api_enade = self._api_evadidos = None
+        sucesso, mensagem = self.data_manager.limpar_dados()
+        return {"sucesso": sucesso, "mensagem": mensagem}
+
     def get_status_arquivos(self):
         return self.data_manager.obter_status_arquivos()
 

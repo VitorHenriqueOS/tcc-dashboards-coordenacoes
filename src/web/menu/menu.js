@@ -62,6 +62,20 @@ async function verificarStatus() {
     for (const [tipo, info] of Object.entries(status)) {
         atualizarStatusUI(tipo, info.pronto, info.data_atualizacao);
     }
+    document.getElementById('btn-limpar').disabled = !Object.values(status).some(info => info.pronto);
+}
+async function limparDados() {
+    mostrarMensagem("");
+    const btn = document.getElementById('btn-limpar');
+    btn.disabled = true;
+    try {
+        const result = await pywebview.api.limpar_dados();
+        if (result.mensagem !== "Limpeza cancelada") mostrarMensagem(result.mensagem, !result.sucesso);
+    } catch (e) {
+        mostrarMensagem("Erro interno de comunicação com o sistema.", true);
+    } finally {
+        await verificarStatus();
+    }
 }
 async function carregarPlanilhaGeral(event) {
     mostrarMensagem("");

@@ -24,7 +24,8 @@ Nos dashboards de alunos (ENADE e Evasão) também é possível:
   (o arquivo usa `;` e abre direto no Excel).
 
 Várias planilhas podem ser enviadas de uma vez. Os dados ficam salvos no
-computador, então não é preciso reenviá-las a cada uso.
+computador, então não é preciso reenviá-las a cada uso. O botão
+*Limpar dados carregados*, no Painel de Controle, descarta todas as planilhas carregadas.
 
 ## Download e uso
 

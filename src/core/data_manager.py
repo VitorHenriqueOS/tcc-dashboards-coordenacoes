@@ -194,6 +194,24 @@ class DataManager:
                 mensagem += " Erros: " + " | ".join(erros)
             return False, mensagem
 
+    def limpar_dados(self):
+        """
+        Descarta todas as planilhas carregadas: esvazia a memória e apaga os
+        CSVs salvos em disco. Retorna (sucesso, mensagem).
+        """
+        erros = []
+        for tipo in self._datasets:
+            self._datasets[tipo] = None
+            caminho_csv = self._get_csv_path(tipo)
+            try:
+                if os.path.exists(caminho_csv):
+                    os.remove(caminho_csv)
+            except OSError as e:
+                erros.append(f"{os.path.basename(caminho_csv)}: {e}")
+        if erros:
+            return False, "Dados removidos da memória, mas alguns arquivos não puderam ser apagados: " + " | ".join(erros)
+        return True, "Todos os dados carregados foram descartados."
+
     def esta_pronto(self, tipo):
         return self._datasets.get(tipo) is not None
 
