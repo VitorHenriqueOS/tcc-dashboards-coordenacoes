@@ -137,14 +137,20 @@ class DashboardApi:
         # Chave composta de identificação de turma única: evita colapsar turmas de cursos
         # distintos (ex.: Mestrado/Doutorado) com mesmo nome de disciplina e código de turma.
         cols_turma_unica = [c for c in ['COD_CURSO', 'COD_DISCIPLINA', 'COD_TURMA', 'NOME_DISCIPLINA'] if c in df_filtrado.columns]
+        # Identificador da turma: ID_TURMA (único no SG). Sem ele, usa a chave composta.
+        # Uma turma aparece em várias linhas (uma por horário e uma por docente) e deve contar uma vez.
+        if 'ID_TURMA' in df_filtrado.columns and df_filtrado['ID_TURMA'].notna().all():
+            chave_turma = ['ID_TURMA']
+        else:
+            chave_turma = cols_turma_unica
 
         if dia_filtro and horario_filtro:
             # Encontra as turmas únicas que acontecem nesse dia e horário
             # (considera todo o intervalo [HR_INICIO, HR_FIM) de cada linha, não apenas o início)
             df_slots = expandir_slots(df_filtrado[df_filtrado['_DIA_ABREV'] == dia_filtro])
-            turmas_alvo = df_slots[df_slots['_SLOT_HORARIO'] == horario_filtro][cols_turma_unica].drop_duplicates()
+            turmas_alvo = df_slots[df_slots['_SLOT_HORARIO'] == horario_filtro][chave_turma].drop_duplicates()
             # Mantém a grade integral da classe (inner join) para visualizar o card de detalhes corretamente
-            df_filtrado = df_filtrado.merge(turmas_alvo, on=cols_turma_unica, how='inner')
+            df_filtrado = df_filtrado.merge(turmas_alvo, on=chave_turma, how='inner')
 
         # --- Lógica de Lançamento de Notas (KPI e Status) ---
         def is_lancado(sit):
@@ -160,16 +166,18 @@ class DashboardApi:
         colunas_status = ['COD_CURSO', 'NOME_DOCENTE', 'COD_DISCIPLINA', 'COD_TURMA', 'NOME_DISCIPLINA']
         col_pres_status = [col for col in colunas_status if col in df_filtrado.columns]
         
+        # df_status: uma linha por turma e docente (painel lateral lista cada docente da turma)
         df_status = df_filtrado.sort_values(by='_LANCADO', ascending=False).drop_duplicates(subset=col_pres_status)
+        # df_turmas: uma linha por turma (KPIs não podem contar a turma uma vez por docente)
+        df_turmas = df_filtrado.sort_values(by='_LANCADO', ascending=False).drop_duplicates(subset=chave_turma)
 
-        total_turmas_kpi = len(df_status)
-        turmas_lancadas_kpi = df_status['_LANCADO'].sum()
+        total_turmas_kpi = len(df_turmas)
+        turmas_lancadas_kpi = int(df_turmas['_LANCADO'].astype(bool).sum())
         pct_lancadas = (turmas_lancadas_kpi / total_turmas_kpi * 100) if total_turmas_kpi > 0 else 0
         kpi_notas_html = f"{turmas_lancadas_kpi}/{total_turmas_kpi} <span style='font-size: 18px; color: #7f8c8d;'>({pct_lancadas:.1f}%)</span>"
 
-        colunas_id_doc = ['NOME_DISCIPLINA', 'COD_TURMA', 'NOME_DOCENTE', 'VAGAS_OCUPADAS']
-        col_pres_doc = [col for col in colunas_id_doc if col in df_filtrado.columns]
-        df_docente = df_filtrado.drop_duplicates(subset=col_pres_doc)
+        # Cada docente recebe todos os alunos das turmas em que leciona (co-docência conta para todos)
+        df_docente = df_filtrado.drop_duplicates(subset=chave_turma + ['NOME_DOCENTE'])
 
         trabalho_docente = df_docente.groupby('NOME_DOCENTE', as_index=False)['VAGAS_OCUPADAS'].sum()
         trabalho_docente = trabalho_docente.sort_values(by='VAGAS_OCUPADAS', ascending=True)
@@ -191,17 +199,17 @@ class DashboardApi:
             "margin": {"l": 15, "r": 35, "t": 20, "b": 45}, "height": altura_grafico1 
         }
 
-        colunas_id_disc = ['NOME_DISCIPLINA', 'COD_DISCIPLINA', 'COD_TURMA', 'VAGAS_OCUPADAS', 'VAGAS_OFERECIDAS']
-        col_pres_disc = [col for col in colunas_id_disc if col in df_filtrado.columns]
-        df_disc = df_filtrado.drop_duplicates(subset=col_pres_disc)
-        
+        # Uma linha por turma; disciplinas distintas com o mesmo nome (códigos diferentes) ficam separadas
+        df_disc = df_turmas
+        chave_disc = ['COD_DISCIPLINA', 'NOME_DISCIPLINA'] if 'COD_DISCIPLINA' in df_disc.columns else ['NOME_DISCIPLINA']
+
         agg_dict = {'VAGAS_OCUPADAS': 'sum', 'VAGAS_OFERECIDAS': 'sum'}
-        if 'COD_DISCIPLINA' in df_disc.columns:
-            agg_dict['COD_DISCIPLINA'] = lambda x: ', '.join(x.dropna().astype(str).unique())
         if 'COD_TURMA' in df_disc.columns:
             agg_dict['COD_TURMA'] = lambda x: ', '.join(x.dropna().astype(str).unique())
-            
-        taxa_disc = df_disc.groupby('NOME_DISCIPLINA', as_index=False).agg(agg_dict)
+
+        taxa_disc = df_disc.groupby(chave_disc, as_index=False, dropna=False).agg(agg_dict)
+        # Nomes repetidos recebem o código no rótulo para não se fundirem no eixo do gráfico
+        nomes_repetidos = set(taxa_disc['NOME_DISCIPLINA'][taxa_disc['NOME_DISCIPLINA'].duplicated(keep=False)])
         
         taxa_disc['TAXA_OCUPACAO'] = taxa_disc.apply(
             lambda row: (row['VAGAS_OCUPADAS'] / row['VAGAS_OFERECIDAS'] * 100) if row['VAGAS_OFERECIDAS'] > 0 else 0,
@@ -214,9 +222,17 @@ class DashboardApi:
         
         for _, row in taxa_disc.iterrows():
             nome_disc = row['NOME_DISCIPLINA']
-            turmas_da_disc = df_status[df_status['NOME_DISCIPLINA'] == nome_disc]
-            
-            label_final = self._quebrar_texto(nome_disc, 35)
+            cod_disc_row = row.get('COD_DISCIPLINA')
+            mask_disc = df_status['NOME_DISCIPLINA'] == nome_disc
+            mask_disc_t = df_turmas['NOME_DISCIPLINA'] == nome_disc
+            if 'COD_DISCIPLINA' in chave_disc:
+                mask_disc &= df_status['COD_DISCIPLINA'] == cod_disc_row
+                mask_disc_t &= df_turmas['COD_DISCIPLINA'] == cod_disc_row
+            turmas_da_disc = df_status[mask_disc]          # turma x docente (painel lateral)
+            turmas_unicas_disc = df_turmas[mask_disc_t]    # turmas (contagem de lançamentos)
+
+            rotulo = f"{nome_disc} ({cod_disc_row})" if nome_disc in nomes_repetidos else nome_disc
+            label_final = self._quebrar_texto(rotulo, 35)
             y_data2.append(label_final)
             
             lista_turmas = []
@@ -310,7 +326,7 @@ class DashboardApi:
             
             codigo = row.get('COD_DISCIPLINA', row.get('COD_TURMA', 'N/A'))
             hover_base = f"Código: {codigo}<br>Vagas Oferecidas: {int(row['VAGAS_OFERECIDAS'])}<br>Vagas Ocupadas: {int(row['VAGAS_OCUPADAS'])}"
-            hover_status = f"<br><b>Status de Lançamento:</b> {turmas_da_disc['_LANCADO'].sum()}/{len(turmas_da_disc)} turmas"
+            hover_status = f"<br><b>Status de Lançamento:</b> {int(turmas_unicas_disc['_LANCADO'].astype(bool).sum())}/{len(turmas_unicas_disc)} turmas"
             hover_text2.append(hover_base + hover_status)
 
         x_data2 = taxa_disc['TAXA_OCUPACAO'].round(1).tolist()
@@ -339,19 +355,19 @@ class DashboardApi:
         }
         
         # Base de turmas para a notificação de preenchimento
-        total_turmas_unicas = df_heatmap_base[cols_turma_unica].drop_duplicates().shape[0]
+        total_turmas_unicas = df_heatmap_base[chave_turma].drop_duplicates().shape[0]
         df_heat = expandir_slots(df_heatmap_base.dropna(subset=['_DIA_ABREV', '_HR_INICIO']))
         df_heat = df_heat.dropna(subset=['_SLOT_HORARIO'])
         
         if not df_heat.empty:
-            turmas_com_horario = df_heat[cols_turma_unica].drop_duplicates().shape[0]
+            turmas_com_horario = df_heat[chave_turma].drop_duplicates().shape[0]
             nota_horarios = f"{turmas_com_horario} de {total_turmas_unicas} turmas possuem horário informado."
             
             # Agrupa por (dia, slot) e deduplica turmas dentro de cada célula:
             # uma aula contínua conta em todos os slots que cobre; linhas repetidas ou
             # fracionadas que caem no mesmo dia/slot (ex.: co-docência) contam uma única vez.
             heat_agg = (
-                df_heat.drop_duplicates(subset=['_DIA_ABREV', '_SLOT_HORARIO'] + cols_turma_unica)
+                df_heat.drop_duplicates(subset=['_DIA_ABREV', '_SLOT_HORARIO'] + chave_turma)
                 .groupby(['_DIA_ABREV', '_SLOT_HORARIO'])
                 .size()
                 .reset_index(name='COUNT')
@@ -418,7 +434,8 @@ class DashboardApi:
 
             grafico3_layout["height"] = max(180, len(y_data) * 35 + 40)
 
-        total_vagas = sum(x_data1)
+        # Vagas contadas uma vez por turma (a soma do gráfico de docentes repete turmas com co-docência)
+        total_vagas = int(df_turmas['VAGAS_OCUPADAS'].sum())
         total_docentes = len(y_data1)
         
         return {

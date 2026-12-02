@@ -13,8 +13,17 @@ from ui.templates import get_enade_template
 
 # Faixas usadas nos gráficos de barras (clicáveis) de percentual e idade
 FAIXAS_PERCENTUAL = [f'{i}–{i + 10}%' for i in range(0, 100, 10)]
+LIMITES_PERCENTUAL = list(range(0, 100, 10)) + [float('inf')]
 LIMITES_IDADE = [-1, 20, 24, 29, 39, 49, 200]
 FAIXAS_IDADE = ['Até 20', '21–24', '25–29', '30–39', '40–49', '50 ou mais']
+
+
+def idade_exata(nascimento, referencia):
+    """Idade em anos completos na data de referência (desconta quem ainda não fez aniversário no ano)."""
+    ja_fez = (nascimento.dt.month < referencia.month) | (
+        (nascimento.dt.month == referencia.month) & (nascimento.dt.day <= referencia.day))
+    idade = referencia.year - nascimento.dt.year - (~ja_fez).astype(int)
+    return idade.where(nascimento.notna())
 
 # Colunas que podem ser filtradas clicando nos gráficos (coluna -> rótulo exibido)
 FILTROS_GRAFICO = {
@@ -41,20 +50,20 @@ class EnadeApi:
         df = df_enade.copy()
 
         if 'DT_NASCIMENTO' in df.columns:
-            ano_atual = datetime.now().year
             # A planilha usa dd/mm/aaaa; datas em outro formato caem no fallback
             bruto = df['DT_NASCIMENTO']
             nasc = pd.to_datetime(bruto, format='%d/%m/%Y', errors='coerce')
             faltando = nasc.isna() & bruto.notna()
             if faltando.any():
                 nasc[faltando] = pd.to_datetime(bruto[faltando], dayfirst=True, format='mixed', errors='coerce')
-            df['IDADE'] = ano_atual - nasc.dt.year
+            df['IDADE'] = idade_exata(nasc, datetime.now())
             df['FAIXA_ETARIA'] = pd.cut(df['IDADE'], bins=LIMITES_IDADE, labels=FAIXAS_IDADE).astype(object)
 
         perc = df['PERCENTUAL_DO_CURSO'].astype(str).str.replace('%', '').str.replace(',', '.').str.strip()
         df['PERCENTUAL_DO_CURSO'] = pd.to_numeric(perc, errors='coerce')
-        df['FAIXA_PERCENTUAL'] = pd.cut(df['PERCENTUAL_DO_CURSO'].clip(0, 100), bins=range(0, 101, 10),
-                                        labels=FAIXAS_PERCENTUAL, include_lowest=True).astype(object)
+        # Faixas fechadas à esquerda: 50% fica em '50–60%' e 100% em '90–100%'
+        df['FAIXA_PERCENTUAL'] = pd.cut(df['PERCENTUAL_DO_CURSO'].clip(0, 100), bins=LIMITES_PERCENTUAL,
+                                        labels=FAIXAS_PERCENTUAL, right=False).astype(object)
         df['ANO_INGRESSO'] = extrair_ano(df['ANO_INGRESSO']).astype('Int64')
         for col in ['NOME_CURSO', 'SEXO', 'FORMA_INGRESSO']:
             if col in df.columns:

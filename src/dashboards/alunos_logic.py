@@ -149,16 +149,23 @@ def limpar_texto(serie):
 
 
 def barras_tempo(df, titulo, cor):
-    """Contagem por ano inteiro (evita as faixas 'quebradas' do histograma com nbins)."""
+    """
+    Contagem por tempo de vínculo, em anos com resolução de meio ano (um semestre).
+    Barras em vez de histograma para não criar faixas 'quebradas' com nbins.
+    """
     df_t = df.dropna(subset=['TEMPO_ANOS'])
     if df_t.empty:
         return fig_vazia(titulo, 'Anos de ingresso/saída inválidos')
-    cnt = df_t['TEMPO_ANOS'].astype(int).value_counts().sort_index().reset_index()
+    # Arredonda ao meio ano mais próximo só para eliminar ruído de ponto flutuante
+    tempos = (df_t['TEMPO_ANOS'].astype(float) * 2).round() / 2
+    cnt = tempos.value_counts().sort_index().reset_index()
     cnt.columns = ['TEMPO_ANOS', 'CONTAGEM']
     fig = px.bar(cnt, x='TEMPO_ANOS', y='CONTAGEM', text='CONTAGEM', title=titulo,
                  color_discrete_sequence=[cor], template='plotly_white',
                  labels={'TEMPO_ANOS': 'Anos', 'CONTAGEM': 'Alunos'})
-    fig.update_xaxes(dtick=1)
+    amplitude = cnt['TEMPO_ANOS'].max() - cnt['TEMPO_ANOS'].min()
+    fig.update_xaxes(dtick=0.5 if amplitude <= 8 else 1)
+    fig.update_traces(width=0.4, hovertemplate='%{x} anos<br>%{y} alunos<extra></extra>')
     return fig
 
 
