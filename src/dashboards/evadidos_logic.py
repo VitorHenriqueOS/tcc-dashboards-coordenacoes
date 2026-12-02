@@ -1,3 +1,4 @@
+import pandas as pd
 import plotly.express as px
 
 from dashboards.alunos_logic import (
@@ -27,6 +28,40 @@ CLIQUES = {
 }
 
 
+def _numero_semestre(serie):
+    """'1° Semestre' -> 1, '2° Semestre' -> 2; demais valores ('Ano', vazio...) -> NaN."""
+    return pd.to_numeric(serie.astype(str).str.extract(r'([12])\s*\D{0,3}\s*Semestre', expand=False),
+                         errors='coerce')
+
+
+def _periodo_anual(serie):
+    return serie.astype(str).str.strip().str.lower().eq('ano')
+
+
+def calcular_tempo_anos(df):
+    """
+    Tempo de vínculo em anos, contando os períodos cursados (o de ingresso e o de saída incluídos).
+      - cursos semestrais: semestres = (ano saída - ano ingresso) * 2 + (sem. saída - sem. ingresso) + 1,
+        convertido em anos (ex.: 2021/2 -> 2025/1 = 8 semestres = 4 anos; 2021/1 -> 2025/2 = 5 anos);
+      - cursos anuais: anos = ano saída - ano ingresso + 1;
+      - sem o período informado: diferença simples entre os anos (aproximação anterior).
+    """
+    diff_anos = df['EVASAO_ANO'] - df['INGRESSO_ANO']
+    tempo = diff_anos.astype(float)
+
+    if 'INGRESSO_PERIODO' in df.columns and 'EVASAO_PERIODO' in df.columns:
+        sem_ing = _numero_semestre(df['INGRESSO_PERIODO'])
+        sem_sai = _numero_semestre(df['EVASAO_PERIODO'])
+        semestral = sem_ing.notna() & sem_sai.notna()
+        semestres = diff_anos * 2 + (sem_sai - sem_ing) + 1
+        tempo = tempo.where(~semestral, semestres / 2)
+
+        anual = _periodo_anual(df['INGRESSO_PERIODO']) & _periodo_anual(df['EVASAO_PERIODO'])
+        tempo = tempo.where(~anual, diff_anos + 1)
+
+    return tempo.clip(lower=0)
+
+
 class EvadidosApi:
     """Painel 'Evasão e Titulação' (relatório 11.02.02.80.04)."""
 
@@ -54,8 +89,7 @@ class EvadidosApi:
 
         df['INGRESSO_ANO'] = extrair_ano(df['INGRESSO_ANO'])
         df['EVASAO_ANO'] = extrair_ano(df['EVASAO_ANO'])
-        df['TEMPO_ANOS'] = df['EVASAO_ANO'] - df['INGRESSO_ANO']
-        df.loc[df['TEMPO_ANOS'] < 0, 'TEMPO_ANOS'] = 0
+        df['TEMPO_ANOS'] = calcular_tempo_anos(df)
 
         # Comparação sem acento/maiúsculas/espaços ('ALUNO COM VINCULO', 'Formado ' etc.)
         forma_norm = df['EVASAO_FORMA'].apply(normalizar)
