@@ -50,7 +50,7 @@ class DataManager:
             'oferta': [
                 'SIGLA_UNIDADE', 'NOME_CURSO', 'VAGAS_OCUPADAS', 'VAGAS_OFERECIDAS', 
                 'NOME_DISCIPLINA', 'COD_TURMA', 'COD_DISCIPLINA', 'NOME_DOCENTE', 'SITUACAO',
-                'COD_CURSO', 'ANO', 'PERIODO',
+                'COD_CURSO', 'ANO', 'PERIODO', 'ID_TURMA',
                 'DIA_DA_SEMANA', 'DIA_SEMANA', 'HR_INICIO', 'HR_FIM'
             ],
             'reprovados': [
