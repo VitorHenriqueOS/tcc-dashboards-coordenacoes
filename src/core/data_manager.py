@@ -48,9 +48,10 @@ class DataManager:
         }
         self._colunas_desejadas = {
             'oferta': [
-                'SIGLA_UNIDADE', 'NOME_CURSO', 'VAGAS_OCUPADAS', 'VAGAS_OFERECIDAS', 
+                'SIGLA_UNIDADE', 'NOME_CURSO', 'VAGAS_OCUPADAS', 'VAGAS_OFERECIDAS', 'VAGAS_AUMENTADAS',
                 'NOME_DISCIPLINA', 'COD_TURMA', 'COD_DISCIPLINA', 'NOME_DOCENTE', 'SITUACAO',
                 'COD_CURSO', 'ANO', 'PERIODO', 'ID_TURMA',
+                'ENC_DIDATICO', 'TIPO_AULA', 'ESCOPO',
                 'DIA_DA_SEMANA', 'DIA_SEMANA', 'HR_INICIO', 'HR_FIM'
             ],
             'reprovados': [
@@ -79,6 +80,17 @@ class DataManager:
 
         # Lidos do cache como texto para não perder zeros à esquerda (matrículas, CEP...)
         self._cache_como_texto = {'enade', 'evadidos'}
+
+        # Colunas que passaram a ser usadas depois que caches antigos já haviam
+        # sido gravados. Quando o CSV em disco não as traz, o dado não existe e
+        # não há como recuperá-lo: em vez de preencher com um padrão (que faria
+        # o dashboard mostrar "sem ajuste"/"não informado" como se fosse real),
+        # o painel avisa que o relatório precisa ser reimportado.
+        self._colunas_novas = {
+            'oferta': ['VAGAS_AUMENTADAS', 'ENC_DIDATICO', 'TIPO_AULA', 'ESCOPO']
+        }
+        # Preenchido por _registrar_colunas_ausentes: {tipo: [colunas que faltam]}
+        self._colunas_ausentes = {}
 
         # Chaves usadas para remover duplicatas ao acumular histórico
         self._chaves_historico = {
@@ -109,9 +121,26 @@ class DataManager:
                         df.to_csv(caminho_csv, index=False)
 
                     self._datasets[tipo] = df
+                    self._registrar_colunas_ausentes(tipo, df)
                     print(f"[DataManager] Dados de '{tipo}' carregados do disco com sucesso.")
                 except Exception as e:
                     print(f"[DataManager] Erro ao carregar cache de '{tipo}': {e}")
+
+    def _registrar_colunas_ausentes(self, tipo, df):
+        """
+        Anota quais colunas novas o dataset não possui. Serve para avisar no menu
+        que aquele CSV foi gravado por uma versão anterior do programa e precisa
+        ser reimportado, em vez de deixar o dashboard exibir valores de fallback
+        como se fossem os dados reais da planilha.
+        """
+        novas = self._colunas_novas.get(tipo) or []
+        faltando = [c for c in novas if df is None or c not in df.columns]
+        if faltando:
+            self._colunas_ausentes[tipo] = faltando
+            print(f"[DataManager] Cache de '{tipo}' gravado sem as colunas {', '.join(faltando)}. "
+                  f"Reimporte o relatório para preencher esses campos.")
+        else:
+            self._colunas_ausentes.pop(tipo, None)
 
     def _merge_historico(self, tipo, df_novo):
         """
@@ -171,6 +200,7 @@ class DataManager:
                                 df_filtrado = df_filtrado.drop_duplicates()
                         
                         self._datasets[tipo] = df_filtrado
+                        self._registrar_colunas_ausentes(tipo, df_filtrado)
                         caminho_csv = self._get_csv_path(tipo)
                         formato_data = '%d/%m/%Y' if tipo in self._cache_como_texto else None
                         df_filtrado.to_csv(caminho_csv, index=False, date_format=formato_data)
@@ -200,6 +230,7 @@ class DataManager:
         CSVs salvos em disco. Retorna (sucesso, mensagem).
         """
         erros = []
+        self._colunas_ausentes.clear()
         for tipo in self._datasets:
             self._datasets[tipo] = None
             caminho_csv = self._get_csv_path(tipo)
@@ -232,9 +263,12 @@ class DataManager:
                 else:
                     data_atualizacao = "Agora (Memória)"
             
+            colunas_ausentes = self._colunas_ausentes.get(tipo, []) if is_ready else []
             status[tipo] = {
                 "pronto": is_ready,
-                "data_atualizacao": data_atualizacao
+                "data_atualizacao": data_atualizacao,
+                "colunas_ausentes": colunas_ausentes,
+                "precisa_reimportar": bool(colunas_ausentes)
             }
             
         return status

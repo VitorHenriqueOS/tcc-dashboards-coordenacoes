@@ -1,7 +1,7 @@
 let estadoFiltro = { unidade: null, curso: "Todos", docente: null, dia: null, horario: null };
 
 // Variável global para guardar os dados originais recebidos do backend
-window.dadosOriginais = { docente: null, taxa: null };
+window.dadosOriginais = { docente: null, taxa: null, heatmap: null };
 function abrirModal() { document.getElementById('modal-ajuda').style.display = 'block'; }
 function fecharModal() { document.getElementById('modal-ajuda').style.display = 'none'; }
 window.onclick = function(event) { if (event.target == document.getElementById('modal-ajuda')) fecharModal(); }
@@ -206,54 +206,57 @@ async function carregarPainel() {
         document.getElementById('kpi-media').textContent = dados.media_vagas_por_docente;
         document.getElementById('kpi-notas').innerHTML = dados.kpi_notas;
 
+        const serie1 = dados.grafico1_series || {};
+        const vagasDocente = [...(serie1.vagas || dados.grafico1_data[0].x)];
         window.dadosOriginais.docente = {
-            x: [...dados.grafico1_data[0].x],
+            x: vagasDocente,
             y: [...dados.grafico1_data[0].y],
             customdata: [...(dados.grafico1_data[0].customdata || [])],
+            vagas: vagasDocente,
+            // Planilhas sem ENC_DIDATICO: encargo zerado; turmas cai para 0 e o
+            // seletor continua funcionando sem quebrar o gráfico
+            encargo: [...(serie1.encargo || vagasDocente.map(() => 0))],
+            turmas: [...(serie1.turmas || vagasDocente.map(() => 0))],
+            hovertext: [...(serie1.hovertext || dados.grafico1_data[0].y)],
             layout: dados.grafico1_layout
         };
+        const serie2 = dados.grafico2_series || {};
+        const taxaBase = [...(serie2.taxa_base || dados.grafico2_data[0].x)];
         window.dadosOriginais.taxa = {
-            x: [...dados.grafico2_data[0].x],
+            x: taxaBase,
             y: [...dados.grafico2_data[0].y],
             text: [...dados.grafico2_data[0].text],
-            hovertext: [...dados.grafico2_data[0].hovertext],
+            hovertext: [...(serie2.hovertext || dados.grafico2_data[0].hovertext)],
+            taxa_base: taxaBase,
+            // Sem a coluna VAGAS_AUMENTADAS a taxa efetiva é igual à base e o ajuste é 0
+            taxa_efetiva: [...(serie2.taxa_efetiva || taxaBase)],
+            vagas_aumentadas: [...(serie2.vagas_aumentadas || taxaBase.map(() => 0))],
+            cores: [...(serie2.cores || taxaBase.map(() => '#00cc96'))],
             layout: dados.grafico2_layout
         };
         window.detalhesDisciplinas = dados.detalhes_disciplinas;
 
         document.getElementById('search-docente').value = '';
         document.getElementById('search-taxa').value = '';
+        // O gráfico de taxa sempre reabre na Taxa Base após recarregar os dados
+        const seletorModoTaxa = document.getElementById('modo-taxa');
+        if (seletorModoTaxa) seletorModoTaxa.value = 'base';
+        const seletorModoDocente = document.getElementById('modo-docente');
+        if (seletorModoDocente) seletorModoDocente.value = 'vagas';
         document.getElementById('kpi-horarios').textContent = dados.nota_horarios || "";
 
         // Renderiza Heatmap com Event Listener aprimorado (Filtro e Toggle)
         if (dados.grafico3_data && dados.grafico3_data.length > 0) {
-            Plotly.react('grafico-heatmap', dados.grafico3_data, dados.grafico3_layout, CONFIG_PLOTLY);
-            const divHeat = document.getElementById('grafico-heatmap');
-            if (divHeat.removeAllListeners) divHeat.removeAllListeners('plotly_click');
-            divHeat.on('plotly_click', function(data) {
-                if (data.points && data.points.length > 0) {
-                    // Se o usuário clicar em cima da borda vermelha (seleção atual) ou num vazio
-                    if (data.points[0].data.type === 'scatter' || data.points[0].z === 0 || data.points[0].z === undefined) {
-                        estadoFiltro.dia = null;
-                        estadoFiltro.horario = null;
-                        carregarPainel();
-                        return;
-                    }
-
-                    const clickedDia = data.points[0].x;
-                    const clickedHora = data.points[0].y;
-
-                    if (estadoFiltro.dia === clickedDia && estadoFiltro.horario === clickedHora) {
-                        estadoFiltro.dia = null;
-                        estadoFiltro.horario = null;
-                    } else {
-                        estadoFiltro.dia = clickedDia;
-                        estadoFiltro.horario = clickedHora;
-                    }
-                    carregarPainel();
-                }
-            });
+            window.dadosOriginais.heatmap = {
+                data: dados.grafico3_data,
+                layout: dados.grafico3_layout,
+                series: dados.grafico3_series || {}
+            };
+            const seletorTipoAula = document.getElementById('filtro-tipo-aula');
+            if (seletorTipoAula) seletorTipoAula.value = 'todas';
+            renderizarHeatmap();
         } else {
+            window.dadosOriginais.heatmap = null;
             document.getElementById('grafico-heatmap').innerHTML = "<div style='text-align:center; padding:40px; color:#7f8c8d;'>Nenhuma turma formatada com dados de dia e horário validos encontrados para a seleção atual.</div>";
         }
 
@@ -264,15 +267,73 @@ async function carregarPainel() {
     }
 }
 
+function renderizarHeatmap() {
+    const base = window.dadosOriginais.heatmap;
+    if (!base) return;
+
+    const seletor = document.getElementById('filtro-tipo-aula');
+    const modo = seletor ? seletor.value : 'todas';
+    const serie = base.series[modo] || base.series['todas'];
+
+    // Troca apenas os valores da camada do heatmap; a marcação vermelha da
+    // célula selecionada (trace de scatter) segue intacta, assim como o filtro cruzado
+    const traces = base.data.map((trace, i) => {
+        if (i !== 0 || !serie) return trace;
+        return { ...trace, z: serie.z, text: serie.text, hovertext: serie.hovertext };
+    });
+    Plotly.react('grafico-heatmap', traces, base.layout, CONFIG_PLOTLY);
+
+    const divHeat = document.getElementById('grafico-heatmap');
+    if (divHeat.removeAllListeners) divHeat.removeAllListeners('plotly_click');
+    divHeat.on('plotly_click', function(data) {
+        if (data.points && data.points.length > 0) {
+            // Se o usuário clicar em cima da borda vermelha (seleção atual) ou num vazio
+            if (data.points[0].data.type === 'scatter' || data.points[0].z === 0 || data.points[0].z === undefined) {
+                estadoFiltro.dia = null;
+                estadoFiltro.horario = null;
+                carregarPainel();
+                return;
+            }
+
+            const clickedDia = data.points[0].x;
+            const clickedHora = data.points[0].y;
+
+            if (estadoFiltro.dia === clickedDia && estadoFiltro.horario === clickedHora) {
+                estadoFiltro.dia = null;
+                estadoFiltro.horario = null;
+            } else {
+                estadoFiltro.dia = clickedDia;
+                estadoFiltro.horario = clickedHora;
+            }
+            carregarPainel();
+        }
+    });
+}
+
+// Rótulo do eixo X e formatação das barras para cada métrica do Trabalho Docente
+const METRICAS_DOCENTE = {
+    vagas:   { campo: 'vagas',   titulo: 'Vagas Ocupadas',       sufixo: ''   },
+    encargo: { campo: 'encargo', titulo: 'Encargo Didático (h)', sufixo: ' h' },
+    turmas:  { campo: 'turmas',  titulo: 'Nº de Turmas',         sufixo: ''   }
+};
+
 function filtrarDocente() {
     if (!window.dadosOriginais.docente) return;
 
     const termo = document.getElementById('search-docente').value;
     const ordem = document.getElementById('sort-docente').value;
+    const seletorModo = document.getElementById('modo-docente');
+    const modo = seletorModo ? seletorModo.value : 'vagas';
+    const metrica = METRICAS_DOCENTE[modo] || METRICAS_DOCENTE.vagas;
     const base = window.dadosOriginais.docente;
+    const valores = base[metrica.campo] || base.x;
     let items = [];
-    for (let i = 0; i < base.x.length; i++) {
-        items.push({ x: base.x[i], y: base.y[i], customdata: base.customdata[i] });
+    for (let i = 0; i < valores.length; i++) {
+        items.push({
+            x: valores[i], y: base.y[i], customdata: base.customdata[i],
+            text: `${valores[i]}${metrica.sufixo}`,
+            hovertext: base.hovertext[i]
+        });
     }
     if (termo) {
         const termoLimpo = textoLimpo(termo);
@@ -286,13 +347,19 @@ function filtrarDocente() {
         items.sort((a, b) => textoLimpo(b.y).localeCompare(textoLimpo(a.y)));
     }
     let alturaDinamica = Math.max(250, items.length * 35 + 50);
-    let layout = { ...base.layout, height: alturaDinamica };
+    const maxValor = items.length ? Math.max(...items.map(i => i.x)) : 0;
+    let layout = {
+        ...base.layout, height: alturaDinamica,
+        xaxis: { ...(base.layout.xaxis || {}), title: metrica.titulo, range: [0, maxValor * 1.1 + 1] }
+    };
 
     let trace = {
         type: "bar", orientation: "h", marker: {color: "#636efa"},
-        hovertemplate: "%{x}<extra></extra>",
+        textposition: "auto", hovertemplate: "%{hovertext}<extra></extra>",
         x: items.map(i => i.x),
         y: items.map(i => i.y),
+        text: items.map(i => i.text),
+        hovertext: items.map(i => i.hovertext),
         customdata: items.map(i => i.customdata)
     };
     Plotly.react('grafico-trabalho', [trace], layout, CONFIG_PLOTLY);
@@ -312,12 +379,17 @@ function filtrarTaxa() {
 
     const termo = document.getElementById('search-taxa').value;
     const ordem = document.getElementById('sort-taxa').value;
+    const seletorModo = document.getElementById('modo-taxa');
+    const modo = seletorModo ? seletorModo.value : 'base';
     const base = window.dadosOriginais.taxa;
+    // 'base' usa as vagas oferecidas inicialmente; 'efetiva' considera o ajuste de vagas
+    const valores = (modo === 'efetiva' && base.taxa_efetiva) ? base.taxa_efetiva : base.taxa_base;
     let items = [];
-    for (let i = 0; i < base.x.length; i++) {
+    for (let i = 0; i < valores.length; i++) {
         items.push({ 
-            x: base.x[i], y: base.y[i], 
-            text: base.text[i], hovertext: base.hovertext[i] 
+            x: valores[i], y: base.y[i], 
+            text: `${valores[i]}%`, hovertext: base.hovertext[i],
+            cor: base.cores[i]
         });
     }
     if (termo) {
@@ -335,10 +407,14 @@ function filtrarTaxa() {
         items.sort((a, b) => textoLimpo(b.y).localeCompare(textoLimpo(a.y)));
     }
     let alturaDinamica = Math.max(300, items.length * 45 + 50);
-    let layout = { ...base.layout, height: alturaDinamica };
+    const maxValor = items.length ? Math.max(100, ...items.map(i => i.x)) : 100;
+    let layout = {
+        ...base.layout, height: alturaDinamica,
+        xaxis: { ...(base.layout.xaxis || {}), range: [0, maxValor + 5] }
+    };
 
     let trace = {
-        type: "bar", orientation: "h", marker: {color: "#00cc96"},
+        type: "bar", orientation: "h", marker: {color: items.map(i => i.cor)},
         textposition: "auto", hovertemplate: "%{hovertext}<extra></extra>",
         x: items.map(i => i.x),
         y: items.map(i => i.y),
@@ -384,6 +460,28 @@ function mostrarDetalhes(disciplinaLabel) {
             <div style="font-size: 12px; font-weight: bold; color: #333; margin-bottom: 4px;">Turma: ${t.turma}</div>
             <div style="font-size: 11px; color: #555; margin-bottom: 6px;">Docente: ${t.docente}</div>
             <div style="font-size: 11px; font-weight: bold; color: ${corTexto}; margin-bottom: 6px;">Status: ${t.status}</div>`;
+
+        if (t.escopo) {
+            // Turma aberta a qualquer aluno ganha destaque: costuma explicar
+            // ocupações atípicas em optativas e disciplinas compartilhadas
+            const aberta = textoLimpo(t.escopo).includes('qualquer aluno');
+            const escopoSeguro = escaparHtml(t.escopo);
+            html += `<div class="turma-escopo ${aberta ? 'aberta' : ''}" title="Escopo: ${escopoSeguro}">${escopoSeguro}</div>`;
+        }
+
+        if (t.vagas_oferecidas !== undefined && t.vagas_oferecidas !== null) {
+            const ajuste = t.vagas_aumentadas || 0;
+            const efetivas = (t.vagas_efetivas !== undefined && t.vagas_efetivas !== null)
+                ? t.vagas_efetivas : Math.max(0, t.vagas_oferecidas + ajuste);
+            const ocupadas = t.vagas_ocupadas || 0;
+            html += `<div class="turma-vagas">Vagas: <strong>${ocupadas}/${efetivas}</strong>`;
+            if (ajuste !== 0) {
+                const classe = ajuste > 0 ? 'aumento' : 'reducao';
+                const rotulo = ajuste > 0 ? `aumento: +${ajuste}` : `redução: ${ajuste}`;
+                html += ` (inicial: ${t.vagas_oferecidas})<span class="badge-ajuste ${classe}" title="Ajuste líquido de vagas em relação à oferta inicial">${rotulo}</span>`;
+            }
+            html += `</div>`;
+        }
 
         if (t.horarios && t.horarios.length > 0) {
             let hasVal = false;

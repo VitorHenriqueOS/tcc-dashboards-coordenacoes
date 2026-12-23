@@ -22,17 +22,31 @@ const RELATORIO_POR_PAINEL = {
     enade: '11.02.02.99.09',
     evadidos: '11.02.02.80.04'
 };
-function atualizarStatusUI(tipo, isReady, dataAtualizacao) {
+function atualizarStatusUI(tipo, isReady, dataAtualizacao, colunasAusentes) {
     const dot = document.getElementById('dot-' + tipo);
     const txt = document.getElementById('txt-' + tipo);
     const dateLabel = document.getElementById('date-' + tipo);
     const btn = document.getElementById('btn-' + tipo);
     if (!dot) return;
 
+    // Cache gravado por uma versão anterior: os campos novos não existem no CSV
+    const faltando = colunasAusentes || [];
+
     if (isReady) {
         dot.className = 'status-dot status-green';
         txt.style.color = '#27ae60';
         dateLabel.textContent = 'Atualizado em: ' + dataAtualizacao;
+        if (faltando.length) {
+            dot.className = 'status-dot status-amarelo';
+            txt.style.color = '#b7791f';
+            dateLabel.textContent = 'Atualizado em: ' + dataAtualizacao +
+                ' — reimporte o relatório (' + (RELATORIO_POR_PAINEL[tipo] || '') +
+                '): faltam ' + faltando.join(', ');
+            dateLabel.title = 'O arquivo salvo foi gerado por uma versão anterior do programa e não possui ' +
+                faltando.join(', ') + '. Reenvie a planilha para que esses campos apareçam nos gráficos.';
+        } else {
+            dateLabel.title = '';
+        }
 
         if (tipo === 'reprovados') {
             txt.textContent = 'Reprovações Carregadas';
@@ -60,7 +74,7 @@ function atualizarStatusUI(tipo, isReady, dataAtualizacao) {
 async function verificarStatus() {
     const status = await pywebview.api.get_status_arquivos();
     for (const [tipo, info] of Object.entries(status)) {
-        atualizarStatusUI(tipo, info.pronto, info.data_atualizacao);
+        atualizarStatusUI(tipo, info.pronto, info.data_atualizacao, info.colunas_ausentes);
     }
     document.getElementById('btn-limpar').disabled = !Object.values(status).some(info => info.pronto);
 }

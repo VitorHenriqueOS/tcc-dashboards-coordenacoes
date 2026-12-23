@@ -118,3 +118,44 @@ select {
     background: white; border-radius: 4px; padding: 10px; margin-bottom: 8px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.1);
 }
+
+/* ---------- Legenda fixa das cores das barras (fica visível no PNG exportado) ---------- */
+.legenda-cores {
+    display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
+    padding: 6px 10px 8px 10px; font-size: 12px; color: #5c6b73;
+}
+.legenda-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legenda-bolinha {
+    width: 11px; height: 11px; border-radius: 3px; display: inline-block;
+    flex-shrink: 0; border: 1px solid rgba(0,0,0,0.08);
+}
+
+/* ---------- Vagas e badge de ajuste no painel "Detalhes das Turmas" ---------- */
+.turma-vagas { font-size: 11px; color: #555; margin-bottom: 6px; }
+.badge-ajuste {
+    display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px;
+    font-size: 10px; font-weight: bold; line-height: 1.6; white-space: nowrap;
+}
+.badge-ajuste.reducao { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+.badge-ajuste.aumento { background: #dbeafe; color: #1e40af; border: 1px solid #3b82f6; }
+
+@media (max-width: 900px) {
+    .chart-controls { flex-wrap: wrap; justify-content: flex-end; }
+    .search-input { width: 160px; }
+    .legenda-cores { gap: 4px 12px; font-size: 11px; }
+}
+
+/* ---------- Cabeçalho do mapa de calor (título + seletor de tipo de aula) ---------- */
+.chart-header-linha {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; width: 100%; flex-wrap: wrap;
+}
+
+/* ---------- Escopo da turma no painel "Detalhes das Turmas" ---------- */
+.turma-escopo {
+    display: inline-block; margin-bottom: 6px; padding: 2px 8px; border-radius: 10px;
+    font-size: 10px; line-height: 1.6; background: #eef2f5; color: #52616b;
+    border: 1px solid #dfe6ea; max-width: 100%; overflow-wrap: anywhere;
+}
+/* Turma aberta a qualquer aluno: ajuda a explicar ocupações atípicas */
+.turma-escopo.aberta { background: #ede9fe; color: #5b21b6; border-color: #a78bfa; font-weight: bold; }

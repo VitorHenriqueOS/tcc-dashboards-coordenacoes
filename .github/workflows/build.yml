@@ -22,8 +22,8 @@ env:
   NOME_APP: DashboardsCoordenacoes
   PYTHON_VERSION: '3.13'
   # 'true': cada nova Release substitui a anterior (economiza espaço)
-  # 'false': guarda todas as versões
-  MANTER_SO_A_ULTIMA: 'true'
+  # 'false': guarda todas as versões (as anteriores continuam disponíveis)
+  MANTER_SO_A_ULTIMA: 'false'
 
 jobs:
   build:

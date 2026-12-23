@@ -171,9 +171,13 @@ página referencia endereços da internet (como o CDN do Plotly).
 Para publicar uma nova versão:
 
 ```bash
-git tag -a v2.1 -m "Versão 2.1"
-git push origin v2.1
+git tag -a v2.4 -m "Versão 2.4"
+git push origin v2.4
 ```
+
+As Releases anteriores permanecem disponíveis na página de Releases. Para que
+cada publicação apague as antigas (economizando espaço), defina
+`MANTER_SO_A_ULTIMA: 'true'` no topo de `.github/workflows/build.yml`.
 
 ### Localmente
 

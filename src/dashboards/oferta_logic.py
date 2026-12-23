@@ -11,6 +11,9 @@ class DashboardApi:
     SLOTS_INICIO = ['07:10', '08:00', '08:50', '09:50', '10:40', '11:30', '13:10', '14:00', '14:50',
                     '16:00', '16:50', '17:40', '18:10', '19:00', '19:50', '20:50', '21:40']
 
+    # Usado quando a planilha não informa TIPO_AULA (ou não traz a coluna)
+    TIPO_AULA_PADRAO = 'Não informado'
+
     def __init__(self, df, df_reprovados=None):
         self._df = df
         self._df_reprovados = df_reprovados
@@ -64,6 +67,37 @@ class DashboardApi:
             df_filtrado['VAGAS_OFERECIDAS'] = pd.to_numeric(df_filtrado['VAGAS_OFERECIDAS'], errors='coerce').fillna(0)
         else:
             df_filtrado['VAGAS_OFERECIDAS'] = 0
+
+        # Ajuste liquido de vagas da turma: positivo (aumento) ou negativo (corte).
+        # Planilhas antigas podem nao trazer a coluna: nesse caso o ajuste e sempre 0.
+        if 'VAGAS_AUMENTADAS' in df_filtrado.columns:
+            df_filtrado['VAGAS_AUMENTADAS'] = pd.to_numeric(df_filtrado['VAGAS_AUMENTADAS'], errors='coerce').fillna(0)
+        else:
+            df_filtrado['VAGAS_AUMENTADAS'] = 0
+
+        # Encargo didático (horas) da turma para o docente
+        if 'ENC_DIDATICO' in df_filtrado.columns:
+            df_filtrado['ENC_DIDATICO'] = pd.to_numeric(df_filtrado['ENC_DIDATICO'], errors='coerce').fillna(0)
+        else:
+            df_filtrado['ENC_DIDATICO'] = 0
+
+        def texto_ou_padrao(serie, padrao):
+            """Normaliza colunas de texto: nulos e strings vazias viram o padrão."""
+            limpo = serie.astype(str).str.strip()
+            vazio = serie.isna() | limpo.str.lower().isin(['', 'nan', 'nat', 'none', '<na>'])
+            return limpo.mask(vazio, padrao)
+
+        # Teórica / Prática / Não informado
+        if 'TIPO_AULA' in df_filtrado.columns:
+            df_filtrado['_TIPO_AULA'] = texto_ou_padrao(df_filtrado['TIPO_AULA'], self.TIPO_AULA_PADRAO)
+        else:
+            df_filtrado['_TIPO_AULA'] = self.TIPO_AULA_PADRAO
+
+        # Quem pode se matricular na turma
+        if 'ESCOPO' in df_filtrado.columns:
+            df_filtrado['_ESCOPO'] = texto_ou_padrao(df_filtrado['ESCOPO'], "")
+        else:
+            df_filtrado['_ESCOPO'] = ""
 
         # Trata o bug do "1970-01-01" pegando apenas HH:MM
         def format_time_global(val):
@@ -176,22 +210,50 @@ class DashboardApi:
         pct_lancadas = (turmas_lancadas_kpi / total_turmas_kpi * 100) if total_turmas_kpi > 0 else 0
         kpi_notas_html = f"{turmas_lancadas_kpi}/{total_turmas_kpi} <span style='font-size: 18px; color: #7f8c8d;'>({pct_lancadas:.1f}%)</span>"
 
-        # Cada docente recebe todos os alunos das turmas em que leciona (co-docência conta para todos)
+        # Cada docente recebe todos os alunos das turmas em que leciona (co-docência conta para todos).
+        # Uma linha por (docente, turma): sem isso, turmas com vários horários-aula somariam
+        # o mesmo encargo didático e a mesma turma repetidas vezes.
         df_docente = df_filtrado.drop_duplicates(subset=chave_turma + ['NOME_DOCENTE'])
 
-        trabalho_docente = df_docente.groupby('NOME_DOCENTE', as_index=False)['VAGAS_OCUPADAS'].sum()
+        trabalho_docente = df_docente.groupby('NOME_DOCENTE', as_index=False).agg(
+            VAGAS_OCUPADAS=('VAGAS_OCUPADAS', 'sum'),
+            ENC_DIDATICO=('ENC_DIDATICO', 'sum'),
+            # df_docente já tem uma linha por (turma, docente): contar as linhas
+            # equivale a contar ID_TURMA únicos e funciona também quando a
+            # planilha não traz ID_TURMA (chave composta de identificação).
+            QTDE_TURMAS=('NOME_DOCENTE', 'size')
+        )
         trabalho_docente = trabalho_docente.sort_values(by='VAGAS_OCUPADAS', ascending=True)
         
         nomes_originais = trabalho_docente['NOME_DOCENTE'].tolist()
         y_data1 = trabalho_docente['NOME_DOCENTE'].apply(lambda x: self._quebrar_texto(x, 30)).tolist()
         x_data1 = trabalho_docente['VAGAS_OCUPADAS'].astype(int).tolist()
+        encargo_data1 = trabalho_docente['ENC_DIDATICO'].round(1).tolist()
+        turmas_data1 = trabalho_docente['QTDE_TURMAS'].astype(int).tolist()
         altura_grafico1 = max(400, len(y_data1) * 35 + 50)
-        
+
+        hover_text1 = [
+            f"<b>{nome}</b>"
+            f"<br>Vagas Ocupadas: {vagas}"
+            f"<br>Encargo Didático: {enc:g} h"
+            f"<br>Nº de Turmas: {turmas}"
+            for nome, vagas, enc, turmas in zip(nomes_originais, x_data1, encargo_data1, turmas_data1)
+        ]
+
         grafico1_data = [{
             "type": "bar", "x": x_data1, "y": y_data1, "customdata": nomes_originais,
             "orientation": "h", "marker": {"color": "#636efa"},
-            "hovertemplate": "%{x}<extra></extra>"
+            "hovertext": hover_text1, "hovertemplate": "%{hovertext}<extra></extra>"
         }]
+
+        # Vetores para alternar a métrica do gráfico no frontend sem recarregar
+        grafico1_series = {
+            "vagas": x_data1,
+            "encargo": encargo_data1,
+            "turmas": turmas_data1,
+            "hovertext": hover_text1,
+            "customdata": nomes_originais
+        }
         
         grafico1_layout = {
             "title": None, "xaxis": {"title": "Vagas Ocupadas"},
@@ -203,7 +265,7 @@ class DashboardApi:
         df_disc = df_turmas
         chave_disc = ['COD_DISCIPLINA', 'NOME_DISCIPLINA'] if 'COD_DISCIPLINA' in df_disc.columns else ['NOME_DISCIPLINA']
 
-        agg_dict = {'VAGAS_OCUPADAS': 'sum', 'VAGAS_OFERECIDAS': 'sum'}
+        agg_dict = {'VAGAS_OCUPADAS': 'sum', 'VAGAS_OFERECIDAS': 'sum', 'VAGAS_AUMENTADAS': 'sum'}
         if 'COD_TURMA' in df_disc.columns:
             agg_dict['COD_TURMA'] = lambda x: ', '.join(x.dropna().astype(str).unique())
 
@@ -211,14 +273,27 @@ class DashboardApi:
         # Nomes repetidos recebem o código no rótulo para não se fundirem no eixo do gráfico
         nomes_repetidos = set(taxa_disc['NOME_DISCIPLINA'][taxa_disc['NOME_DISCIPLINA'].duplicated(keep=False)])
         
-        taxa_disc['TAXA_OCUPACAO'] = taxa_disc.apply(
+        # Vagas efetivas = oferta inicial +/- ajuste; nunca negativa (denominador invalido).
+        taxa_disc['VAGAS_EFETIVAS'] = (taxa_disc['VAGAS_OFERECIDAS'] + taxa_disc['VAGAS_AUMENTADAS']).clip(lower=0)
+
+        # Taxa Base: ocupacao sobre as vagas inicialmente oferecidas.
+        taxa_disc['TAXA_BASE'] = taxa_disc.apply(
             lambda row: (row['VAGAS_OCUPADAS'] / row['VAGAS_OFERECIDAS'] * 100) if row['VAGAS_OFERECIDAS'] > 0 else 0,
             axis=1
         )
-        taxa_disc['TAXA_OCUPACAO'] = taxa_disc['TAXA_OCUPACAO'].fillna(0) # Proteção extra para taxa
-        taxa_disc = taxa_disc.sort_values(by='TAXA_OCUPACAO', ascending=True)
+        # Taxa Efetiva: ocupacao sobre as vagas realmente disponiveis apos o ajuste.
+        taxa_disc['TAXA_EFETIVA'] = taxa_disc.apply(
+            lambda row: (row['VAGAS_OCUPADAS'] / row['VAGAS_EFETIVAS'] * 100) if row['VAGAS_EFETIVAS'] > 0 else 0,
+            axis=1
+        )
+        taxa_disc['TAXA_BASE'] = taxa_disc['TAXA_BASE'].fillna(0) # Proteção extra para taxa
+        taxa_disc['TAXA_EFETIVA'] = taxa_disc['TAXA_EFETIVA'].fillna(0)
+        # Mantido para compatibilidade: o grafico abre sempre na Taxa Base.
+        taxa_disc['TAXA_OCUPACAO'] = taxa_disc['TAXA_BASE']
+        taxa_disc = taxa_disc.sort_values(by='TAXA_BASE', ascending=True)
 
         y_data2, hover_text2, detalhes_disciplinas = [], [], {}
+        cores2, vagas_aumentadas2 = [], []
         
         for _, row in taxa_disc.iterrows():
             nome_disc = row['NOME_DISCIPLINA']
@@ -312,9 +387,26 @@ class DashboardApi:
                             "outros": int(match_df['TOTAL_OUTROS'].sum())
                         }
 
+                # Vagas da turma (nao somadas: cada linha da planilha repete os mesmos valores)
+                def vaga_int(valor):
+                    num = pd.to_numeric(valor, errors='coerce')
+                    return 0 if pd.isna(num) else int(num)
+
+                t_oferecidas = vaga_int(t_row.get('VAGAS_OFERECIDAS', 0))
+                t_aumentadas = vaga_int(t_row.get('VAGAS_AUMENTADAS', 0))
+                t_ocupadas = vaga_int(t_row.get('VAGAS_OCUPADAS', 0))
+                t_efetivas = max(0, t_oferecidas + t_aumentadas)
+
+                escopo = str(t_row.get('_ESCOPO', '') or '').strip()
+
                 turma_dict = {
                     "turma": turma, "docente": prof, "curso": curso_nome, 
-                    "status": status, "horarios": horarios_lista
+                    "status": status, "horarios": horarios_lista,
+                    "escopo": escopo,
+                    "vagas_oferecidas": t_oferecidas,
+                    "vagas_aumentadas": t_aumentadas,
+                    "vagas_efetivas": t_efetivas,
+                    "vagas_ocupadas": t_ocupadas
                 }
                 if reprovados_val is not None:
                     turma_dict["reprovados"] = reprovados_val
@@ -325,27 +417,53 @@ class DashboardApi:
             detalhes_disciplinas[label_final] = lista_turmas
             
             codigo = row.get('COD_DISCIPLINA', row.get('COD_TURMA', 'N/A'))
-            hover_base = f"Código: {codigo}<br>Vagas Oferecidas: {int(row['VAGAS_OFERECIDAS'])}<br>Vagas Ocupadas: {int(row['VAGAS_OCUPADAS'])}"
+            ajuste = int(row['VAGAS_AUMENTADAS'])
+            ajuste_txt = f"+{ajuste}" if ajuste > 0 else str(ajuste)
+            vagas_aumentadas2.append(ajuste)
+            # Verde: sem ajuste | Azul: aumento liquido | Ambar: reducao liquida
+            cores2.append("#00cc96" if ajuste == 0 else ("#3b82f6" if ajuste > 0 else "#f59e0b"))
+
+            hover_base = (
+                f"Código: {codigo}"
+                f"<br>Vagas Oferecidas (inicial): {int(row['VAGAS_OFERECIDAS'])}"
+                f"<br>Ajuste de Vagas: {ajuste_txt}"
+                f"<br>Vagas Efetivas: {int(row['VAGAS_EFETIVAS'])}"
+                f"<br>Vagas Ocupadas: {int(row['VAGAS_OCUPADAS'])}"
+                f"<br><b>Taxa Base:</b> {row['TAXA_BASE']:.1f}%"
+                f"<br><b>Taxa Efetiva:</b> {row['TAXA_EFETIVA']:.1f}%"
+            )
             hover_status = f"<br><b>Status de Lançamento:</b> {int(turmas_unicas_disc['_LANCADO'].astype(bool).sum())}/{len(turmas_unicas_disc)} turmas"
             hover_text2.append(hover_base + hover_status)
 
-        x_data2 = taxa_disc['TAXA_OCUPACAO'].round(1).tolist()
+        taxa_base2 = taxa_disc['TAXA_BASE'].round(1).tolist()
+        taxa_efetiva2 = taxa_disc['TAXA_EFETIVA'].round(1).tolist()
+        x_data2 = taxa_base2  # abertura padrão: Taxa Base
 
         grafico2_data = [{
             "type": "bar", "x": x_data2, "y": y_data2, "text": [f"{v}%" for v in x_data2],
-            "textposition": "auto", "orientation": "h", "marker": {"color": "#00cc96"},
+            "textposition": "auto", "orientation": "h", "marker": {"color": cores2},
             "hovertext": hover_text2, "hovertemplate": "%{hovertext}<extra></extra>"
         }]
-        
+
+        # Vetores usados pelo frontend para alternar Taxa Base / Taxa Efetiva sem recarregar
+        grafico2_series = {
+            "taxa_base": taxa_base2,
+            "taxa_efetiva": taxa_efetiva2,
+            "vagas_aumentadas": vagas_aumentadas2,
+            "cores": cores2,
+            "hovertext": hover_text2
+        }
+
         grafico2_layout = {
             "title": None, 
-            "xaxis": {"title": "Taxa (%)", "range": [0, max([100] + x_data2) + 5]},
+            "xaxis": {"title": "Taxa (%)", "range": [0, max([100] + taxa_base2 + taxa_efetiva2) + 5]},
             "yaxis": {"automargin": True, "tickfont": {"size": 11}, "tickpad": 15},
             "margin": {"l": 10, "r": 30, "t": 20, "b": 40}, "height": max(400, len(y_data2) * 45 + 50)
         }
 
         nota_horarios = ""
         grafico3_data = []
+        grafico3_series = {}
         grafico3_layout = {
             "title": None,
             "xaxis": {"title": None, "side": "top", "tickfont": {"size": 12}, "showgrid": False},
@@ -366,8 +484,9 @@ class DashboardApi:
             # Agrupa por (dia, slot) e deduplica turmas dentro de cada célula:
             # uma aula contínua conta em todos os slots que cobre; linhas repetidas ou
             # fracionadas que caem no mesmo dia/slot (ex.: co-docência) contam uma única vez.
+            heat_unico = df_heat.drop_duplicates(subset=['_DIA_ABREV', '_SLOT_HORARIO'] + chave_turma)
             heat_agg = (
-                df_heat.drop_duplicates(subset=['_DIA_ABREV', '_SLOT_HORARIO'] + chave_turma)
+                heat_unico
                 .groupby(['_DIA_ABREV', '_SLOT_HORARIO'])
                 .size()
                 .reset_index(name='COUNT')
@@ -382,22 +501,69 @@ class DashboardApi:
             z_data = pivot_heat.values.tolist()
             x_data = pivot_heat.columns.tolist()
             y_data = pivot_heat.index.tolist()
+
+            # Contagem por tipo de aula na mesma célula. A deduplicação inclui o
+            # tipo: uma turma com aula teórica e prática no mesmo dia/horário é
+            # contada nos dois tipos, por isso a soma dos tipos pode superar o total.
+            heat_tipo = (
+                df_heat.drop_duplicates(subset=['_DIA_ABREV', '_SLOT_HORARIO', '_TIPO_AULA'] + chave_turma)
+                .groupby(['_DIA_ABREV', '_SLOT_HORARIO', '_TIPO_AULA'])
+                .size()
+                .reset_index(name='COUNT')
+            )
+
+            def pivot_por_tipo(tipo):
+                sub = heat_tipo[heat_tipo['_TIPO_AULA'] == tipo]
+                if sub.empty:
+                    return pivot_heat * 0
+                piv = sub.pivot(index='_SLOT_HORARIO', columns='_DIA_ABREV', values='COUNT')
+                return piv.reindex(index=pivot_heat.index, columns=pivot_heat.columns).fillna(0)
+
+            pivot_teorica = pivot_por_tipo('Teórica')
+            pivot_pratica = pivot_por_tipo('Prática')
+            pivot_sem_tipo = pivot_por_tipo(self.TIPO_AULA_PADRAO)
+
+            z_teorica = pivot_teorica.values.tolist()
+            z_pratica = pivot_pratica.values.tolist()
+            z_sem_tipo = pivot_sem_tipo.values.tolist()
             
             # --- CORREÇÃO AQUI: Cast de numpy.int64 para int padrão ---
             max_z = int(pivot_heat.values.max()) if pivot_heat.values.size > 0 else 1
             
-            hover_text3, text_data = [], []
-            for i, row in enumerate(z_data):
-                hover_row, text_row = [], []
-                for j, val in enumerate(row):
-                    if val > 0:
-                        hover_row.append(f"<b>{x_data[j]}</b><br>Horário: {y_data[i]}<br>Turmas: {int(val)}")
-                        text_row.append(str(int(val)))
-                    else:
-                        hover_row.append("Sem turmas")
-                        text_row.append("") # Deixa o visual limpo no zero
-                hover_text3.append(hover_row)
-                text_data.append(text_row)
+            def montar_celulas(z_valores, rotulo_total):
+                """Monta hovertext e rótulo de cada célula para um dos modos do heatmap."""
+                hovers, textos = [], []
+                for i, linha in enumerate(z_valores):
+                    hover_row, text_row = [], []
+                    for j, val in enumerate(linha):
+                        if val > 0:
+                            detalhe = (f"Teóricas: {int(z_teorica[i][j])} | "
+                                       f"Práticas: {int(z_pratica[i][j])}")
+                            if z_sem_tipo[i][j] > 0:
+                                detalhe += f" | Não informado: {int(z_sem_tipo[i][j])}"
+                            hover_row.append(
+                                f"<b>{x_data[j]}</b><br>Horário: {y_data[i]}"
+                                f"<br>{rotulo_total}: {int(val)} turmas<br>{detalhe}"
+                            )
+                            text_row.append(str(int(val)))
+                        else:
+                            hover_row.append("Sem turmas")
+                            text_row.append("") # Deixa o visual limpo no zero
+                    hovers.append(hover_row)
+                    textos.append(text_row)
+                return hovers, textos
+
+            hover_text3, text_data = montar_celulas(z_data, "Total")
+            hover_teorica, text_teorica = montar_celulas(z_teorica, "Teóricas")
+            hover_pratica, text_pratica = montar_celulas(z_pratica, "Práticas")
+
+            # Vetores para o seletor Teórica/Prática do frontend (o filtro cruzado
+            # por dia/horário continua agindo sobre todas as turmas da célula)
+            grafico3_series = {
+                "todas": {"z": z_data, "hovertext": hover_text3, "text": text_data},
+                "teorica": {"z": z_teorica, "hovertext": hover_teorica, "text": text_teorica},
+                "pratica": {"z": z_pratica, "hovertext": hover_pratica, "text": text_pratica}
+            }
 
             grafico3_data = [{
                 "type": "heatmap",
@@ -408,8 +574,11 @@ class DashboardApi:
                 "text": text_data,
                 "texttemplate": "%{text}",
                 "textfont": {"color": "auto", "size": 13},
-                "hovertemplate": "%{text}<extra></extra>" if "text" else "%{hovertext}<extra></extra>",
+                "hovertemplate": "%{hovertext}<extra></extra>",
                 "hovertext": hover_text3,
+                # Escala fixa: trocar o modo (Todas/Teórica/Prática) não remapeia as cores
+                "zmin": 0,
+                "zmax": max_z,
                 "showscale": True,
                 "colorbar": {
                     "thickness": 10,
@@ -446,8 +615,11 @@ class DashboardApi:
             "detalhes_disciplinas": detalhes_disciplinas,
             "nota_horarios": nota_horarios,
             "grafico1_data": grafico1_data, "grafico1_layout": grafico1_layout,
+            "grafico1_series": grafico1_series,
             "grafico2_data": grafico2_data, "grafico2_layout": grafico2_layout,
-            "grafico3_data": grafico3_data, "grafico3_layout": grafico3_layout
+            "grafico2_series": grafico2_series,
+            "grafico3_data": grafico3_data, "grafico3_layout": grafico3_layout,
+            "grafico3_series": grafico3_series
         }
 
 def preparar_dashboard(df_oferta, df_reprovados=None):

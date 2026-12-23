@@ -41,10 +41,16 @@
         <div class="modal-content">
             <span class="close-btn" onclick="fecharModal()">&times;</span>
             <h3 style="margin-top: 0; color: #2c3e50;">Glossário de Termos</h3>
-            <p><strong>Trabalho Docente:</strong> Vagas Ocupadas em disciplinas ministradas pelo docente.</p>
+            <p><strong>Trabalho Docente:</strong> Carga atribuída ao docente nas turmas em que leciona. O seletor ao lado da busca troca a métrica das barras entre <em>Vagas Ocupadas</em> (soma de alunos matriculados), <em>Encargo Didático (h)</em> (soma de <code>ENC_DIDATICO</code>, em horas) e <em>Nº de Turmas</em>. Cada turma entra uma única vez por docente, mesmo quando tem vários horários-aula; em co-docência, a turma conta para todos os docentes.</p>
             <p><strong>Média de Vagas / Docente:</strong> Relação calculada entre o total de vagas e a quantidade de docentes no filtro atual.</p>
-            <p><strong>Taxa de Ocupação:</strong> Razão entre Vagas Ocupadas e Vagas Oferecidas por disciplina.</p>
+            <p><strong>Taxa Base:</strong> Ocupação sobre a oferta inicial &mdash; Vagas Ocupadas &divide; Vagas Oferecidas &times; 100. É a visão padrão do gráfico.</p>
+            <p><strong>Ajuste de Vagas (Vagas Aumentadas):</strong> Variação líquida das vagas da turma depois da oferta inicial. Valores negativos (ex.: <em>-32</em>) indicam corte de vagas; positivos indicam aumento; <em>0</em> significa que a oferta não mudou.</p>
+            <p><strong>Vagas Efetivas:</strong> Vagas Oferecidas + Ajuste de Vagas (nunca menor que zero). São as vagas realmente disponíveis na turma.</p>
+            <p><strong>Taxa Efetiva:</strong> Ocupação sobre as Vagas Efetivas &mdash; Vagas Ocupadas &divide; Vagas Efetivas &times; 100. Uma turma com oferta cortada pode ter Taxa Base baixa e Taxa Efetiva alta (ex.: 9 ocupadas de 41 oferecidas com ajuste <em>-32</em> &rarr; Taxa Base 22%, Taxa Efetiva 100%). Use o seletor ao lado da busca para alternar entre as duas.</p>
+            <p><strong>Cores das barras:</strong> verde = sem ajuste; azul = aumento de vagas; âmbar = redução de vagas.</p>
             <p><strong>Reprovações:</strong> Dados consolidados de reprovação por nota e falta da turma (requer upload da planilha opcional correspondente).</p>
+            <p><strong>Tipo de Aula (mapa de calor):</strong> Cada célula traz o total de turmas naquele dia e horário e a divisão entre <em>Teóricas</em> e <em>Práticas</em> (mais <em>Não informado</em>, quando a planilha não preenche o campo). O seletor acima do mapa exibe somente um dos tipos. Uma turma com aula teórica e prática no mesmo horário aparece nos dois tipos, então a soma pode superar o total.</p>
+            <p><strong>Escopo (Detalhes das Turmas):</strong> Quem pode se matricular na turma. Turmas <em>abertas</em> (qualquer aluno pode se matricular) recebem destaque, pois costumam explicar ocupações atípicas em optativas e disciplinas compartilhadas entre cursos.</p>
             <hr>
             <h4 style="margin-bottom: 5px;">Status de Lançamento de Notas (Eixo Y):</h4>
             <ul style="margin-top: 5px;">
@@ -83,6 +89,10 @@
                 <div class="chart-controls">
                     <!-- Placeholder atualizado para avisar sobre pesquisa por código -->
                     <input type="text" id="search-taxa" class="search-input" placeholder="Pesquisar disciplina ou código..." oninput="filtrarTaxa()">
+                    <select id="modo-taxa" class="sort-select" onchange="filtrarTaxa()" title="Base: sobre as vagas oferecidas inicialmente. Efetiva: considera o ajuste de vagas.">
+                        <option value="base" selected>Taxa Base (vagas oferecidas)</option>
+                        <option value="efetiva">Taxa Efetiva (com ajuste)</option>
+                    </select>
                     <select id="sort-taxa" class="sort-select" onchange="filtrarTaxa()">
                         <option value="desc">Maior Taxa no Topo</option>
                         <option value="asc">Menor Taxa no Topo</option>
@@ -92,6 +102,11 @@
             </div>
             <div class="master-detail-content">
                 <div class="col-chart">
+                    <div class="legenda-cores" id="legenda-cores-taxa">
+                        <span class="legenda-item"><i class="legenda-bolinha" style="background:#00cc96;"></i>Sem ajuste de vagas</span>
+                        <span class="legenda-item"><i class="legenda-bolinha" style="background:#3b82f6;"></i>Aumento de vagas (+)</span>
+                        <span class="legenda-item"><i class="legenda-bolinha" style="background:#f59e0b;"></i>Redução de vagas (&minus;)</span>
+                    </div>
                     <div id="grafico-taxa"></div>
                 </div>
                 <div class="col-details">
@@ -107,7 +122,14 @@
         <!-- 2. GRÁFICO: HEATMAP DE DISTRIBUIÇÃO TEMPORAL -->
         <div class="chart-box" style="height: auto;">
             <div class="chart-header" style="flex-direction: column; align-items: flex-start; padding-bottom: 8px;">
-                <h3 class="chart-title">Distribuição de Turmas por Dia e Horário</h3>
+                <div class="chart-header-linha">
+                    <h3 class="chart-title">Distribuição de Turmas por Dia e Horário</h3>
+                    <select id="filtro-tipo-aula" class="sort-select" onchange="renderizarHeatmap()" title="Mostra apenas as aulas do tipo escolhido">
+                        <option value="todas" selected>Todas as aulas</option>
+                        <option value="teorica">Somente Teóricas</option>
+                        <option value="pratica">Somente Práticas</option>
+                    </select>
+                </div>
                 <div id="kpi-horarios" style="font-size: 12px; color: #7f8c8d; margin-top: 5px;"></div>
             </div>
             <div style="padding: 10px; overflow-y: auto;">
@@ -121,6 +143,11 @@
                 <h3 class="chart-title">Trabalho Docente</h3>
                 <div class="chart-controls">
                     <input type="text" id="search-docente" class="search-input" placeholder="Pesquisar docente..." oninput="filtrarDocente()">
+                    <select id="modo-docente" class="sort-select" onchange="filtrarDocente()" title="Métrica exibida nas barras">
+                        <option value="vagas" selected>Vagas Ocupadas</option>
+                        <option value="encargo">Encargo Didático (h)</option>
+                        <option value="turmas">Nº de Turmas</option>
+                    </select>
                     <select id="sort-docente" class="sort-select" onchange="filtrarDocente()">
                         <option value="desc">Mais Vagas no Topo</option>
                         <option value="asc">Menos Vagas no Topo</option>
